@@ -205,6 +205,13 @@
         if (!no) return;
         var key = norm(no.s);
         if (!key) return;   // カルテ番号が「0」など(正規化すると空)の行は照合できないので除外
+        // 「状態」列がキャンセル(「キャン/セル」と折り返し・半角「ﾈｯﾄｷｬﾝｾﾙ」も含む)の枠は予約として扱わない
+        var nx0 = ts[ts.indexOf(t) + 1], lo0 = nx0 ? nx0.y + 4 : t.y - 60;
+        if (cols.xSt !== null) {
+          var stTxt = items.filter(function (i) { return i.x >= cols.xSt && i.x < (cols.xPat !== null ? cols.xPat : cols.xSt + 80) && i.y <= t.y + 4 && i.y > lo0; })
+            .sort(function (a, b) { return b.y - a.y || a.x - b.x; }).map(function (i) { return i.s; }).join('').normalize('NFKC');
+          if (stTxt.indexOf('キャンセル') >= 0) return;
+        }
         // 「マ」列に「感染」と書かれている患者（文字が折り返しても拾えるよう行の範囲を連結）
         var nx = ts[ts.indexOf(t) + 1], lo = nx ? nx.y + 4 : t.y - 60;
         function cellText(x0, x1) {
@@ -392,7 +399,8 @@
       memo.setAttribute('data-i', i); memo.value = memos[i] || '';
       memo.onchange = function () { if (memo.value !== (memos[i] || '')) send({ op: 'memo', index: i, text: memo.value }); };
       memo.oninput = function () { fitMemo(memo); };
-      memo.onkeydown = function (e) { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); memo.blur(); $('inp').focus(); } };   // Shift+Enterは改行
+      // Enterで保存（カーソルはその場に残す。メモを書く端末とスキャンする端末は別運用）。Shift+Enterは改行
+      memo.onkeydown = function (e) { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (memo.value !== (memos[i] || '')) send({ op: 'memo', index: i, text: memo.value }); } };
       var st = document.createElement('span'); st.className = 'st';
       [['1診', 6], ['変わりない', 4], ['よくなった', 5]].forEach(function (d) {
         var b = document.createElement('button'); b.className = 'mk mk' + d[1] + ((marks[i] | 0) & (1 << d[1]) ? ' on' : ''); b.textContent = d[0];
