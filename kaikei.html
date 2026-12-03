@@ -682,7 +682,7 @@
     }
 
     // 画面に出す見本の範囲（ページ全体に対する割合）：[左, 上, 右, 下]
-    const REG = { thumb: [0.040, 0.085, 0.975, 0.245] };
+    const REG = { thumb: [0.040, 0.055, 0.975, 0.250] };
 
     // 画面に出す画像：薄いスキャンでも読めるよう、白黒にして、文字を濃くする
     function enhancedImage(canvas, reg, width, quality) {
@@ -891,6 +891,63 @@
       return (a !== null && a === b) ? a : null;
     }
 
+    // ── PDFに文字が入っているとき：文字をそのまま読み取る（画像から読むより、正確で速い） ──
+    const toHalf = t => String(t || '').replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0))
+      .replace(/，/g, ',').replace(/￥/g, '¥').replace(/\s+/g, '');
+
+    async function readTextLayer(page) {
+      const vp = page.getViewport({ scale: 1 });
+      const tc = await page.getTextContent();
+      const items = tc.items.map(i => ({ x: i.transform[4], y: vp.height - i.transform[5], s: toHalf(i.str) })).filter(i => i.s);
+      const label = text => items.find(i => i.s.includes(text));
+      const sameLine = (l, dy) => items.filter(i => Math.abs(i.y - l.y) <= (dy || 4) && i.x > l.x).sort((p, q) => p.x - q.x);
+
+      const idLabel = label('患者番号');
+      if (!idLabel) return null; // 文字が入っていない（画像のPDF）。画像から読む
+
+      // 患者番号：「患者番号」の右にある数字
+      let num = '';
+      const inLabel = idLabel.s.match(/患者番号(\d{1,12})/);
+      if (inLabel) num = inLabel[1];
+      else {
+        const c = sameLine(idLabel).find(i => /^\d{1,12}$/.test(i.s));
+        if (c) num = c.s;
+      }
+      num = num.replace(/^0+(?=\d)/, '');
+
+      // 発行日：「発行日」の右にある「令和 8年12月 3日」
+      let date = '';
+      const dl = label('発行日');
+      if (dl) date = parseDate(sameLine(dl).map(i => i.s).join(''));
+
+      // 先頭の「¥ 3,690」
+      let amtTop = null;
+      const yen = items.find(i => /^¥/.test(i.s));
+      if (yen) {
+        const joined = yen.s.length > 1 ? yen.s : sameLine(yen).filter(i => /^[\d,]+$/.test(i.s)).slice(0, 1).map(i => i.s).join('');
+        if (/\d/.test(joined)) amtTop = parseAmount(joined);
+      }
+
+      // 金額の欄（今回請求額・合計請求額・今回入金額）の下の数字
+      const cells = [];
+      for (const name of ['今回請求額', '合計請求額', '今回入金額']) {
+        const l = label(name);
+        if (!l) continue;
+        const cand = items.filter(i => /^[\d,]+$/.test(i.s) && i.x >= l.x - 6 && i.x <= l.x + 60 && i.y > l.y + 2 && i.y < l.y + 18)
+          .sort((p, q) => (p.y - l.y) - (q.y - l.y));
+        if (cand.length) cells.push(parseAmount(cand[0].s));
+      }
+      return { num, date, amtTop, cells };
+    }
+
+    function pickBoxAmount(amtTop, cells) {
+      const vals = cells.filter(v => v !== null);
+      if (amtTop !== null && vals.includes(amtTop)) return amtTop;
+      if (!vals.length) return null;
+      const cnt = {}; vals.forEach(v => { cnt[v] = (cnt[v] || 0) + 1; });
+      return Number(Object.entries(cnt).sort((a, b) => b[1] - a[1])[0][0]);
+    }
+
     async function readPdfFirstPage(file) {
       await loadLib('pdfjs');
       pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER;
@@ -902,6 +959,18 @@
       canvas.width = Math.round(vp.width); canvas.height = Math.round(vp.height);
       await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
 
+      // 1) 文字が入っているPDFは、文字をそのまま読む
+      const text = await readTextLayer(page);
+      if (text) {
+        const thumb = thumbOf(canvas), full = fullOf(canvas);
+        canvas.width = 1; canvas.height = 1;
+        return {
+          num: text.num, idNote: text.num ? '' : '患者番号が読めません。入力してください',
+          date: text.date, amtTop: text.amtTop, amtBox: pickBoxAmount(text.amtTop, text.cells), thumb, full
+        };
+      }
+
+      // 2) 画像のPDF（スキャンしたもの）は、画像から数字を読む
       const ocr = await getOcr();
       const id = await readPatientNumber(canvas, ocr);
       const date = await readIssueDate(canvas, ocr);
@@ -909,13 +978,7 @@
       const cells = [];
       for (const [x0, x1] of [[0.046, 0.155], [0.274, 0.381], [0.387, 0.494]]) cells.push(await readAmountCell(canvas, ocr, x0, x1));
       // 金額の欄は、読み間違いが混ざることがある。先頭の金額と一致するものがあれば、それを使う。なければ、いちばん多い値
-      const boxVals = cells.filter(v => v !== null);
-      let amtBox = null;
-      if (amtTop !== null && boxVals.includes(amtTop)) amtBox = amtTop;
-      else if (boxVals.length) {
-        const cnt = {}; boxVals.forEach(v => { cnt[v] = (cnt[v] || 0) + 1; });
-        amtBox = Number(Object.entries(cnt).sort((a, b) => b[1] - a[1])[0][0]);
-      }
+      const amtBox = pickBoxAmount(amtTop, cells);
       const thumb = thumbOf(canvas), full = fullOf(canvas);
       canvas.width = 1; canvas.height = 1;
       return { num: id.num, idNote: id.note, date, amtTop, amtBox, thumb, full };
