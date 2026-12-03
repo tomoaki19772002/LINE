@@ -395,7 +395,6 @@
     };
     firebase.initializeApp(firebaseConfig);
     const db = firebase.database();
-    const registrationsRef = db.ref('lineRegistrations');
 
     let inputNum = 1;
     const inputNumberEl  = document.getElementById('inputNumber');
@@ -503,23 +502,40 @@
       });
     }
 
-    // ── Firebase リアルタイム受信：LINE登録状況 ────────────────
-    registrationsRef.on('value', snap => {
-      const data = snap.val() || {};
-      const currentNumbers = Object.keys(data).map(Number).sort((a, b) => a - b);
+    // ── LINE登録状況：サーバーに数秒おきに問い合わせる ────────────────
+    // （データベースを、画面から直接読むことはできない設定のため）
+    const undoRowEl  = document.getElementById('undoRow');
+    const undoTextEl = document.getElementById('undoText');
+    const undoBtn    = document.getElementById('undoBtn');
 
-      if (!isFirstRegistrationSnapshot) {
-        currentNumbers.forEach(n => {
-          if (!knownRegisteredNumbers.has(n)) {
-            showToast(`${n}番が登録されました`);
-          }
-        });
+    async function pollStatus() {
+      try {
+        const res = await fetch('/api/line-clear', { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = await res.json();
+        const currentNumbers = data.numbers || [];
+
+        if (!isFirstRegistrationSnapshot) {
+          currentNumbers.forEach(n => {
+            if (!knownRegisteredNumbers.has(n)) {
+              showToast(`${n}番が登録されました`);
+            }
+          });
+        }
+        isFirstRegistrationSnapshot = false;
+        knownRegisteredNumbers = new Set(currentNumbers);
+        renderRegistered(currentNumbers);
+
+        // 復元できる番号（サーバー側に1件だけ保持）。複数端末でも同じ表示になる
+        undoRowEl.hidden = !data.backup;
+        if (data.backup) undoTextEl.textContent = `直前に消した ${data.backup}番 を戻せます`;
+      } catch (e) {
+        // 通信が途切れたときは、次の問い合わせで取り直す
       }
-      isFirstRegistrationSnapshot = false;
-      knownRegisteredNumbers = new Set(currentNumbers);
-
-      renderRegistered(currentNumbers);
-    });
+    }
+    pollStatus();
+    setInterval(pollStatus, 3000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) pollStatus(); });
 
     function renderRegistered(numbers) {
       registeredListEl.innerHTML = '';
@@ -566,21 +582,11 @@
         });
         const data = await res.json();
         if (data.cleared) showToast(`${n}番の登録を消しました`);
+        pollStatus();
       } catch (e) {
         showToast('クリアに失敗しました。通信環境を確認してください');
       }
     }
-
-    const undoRowEl  = document.getElementById('undoRow');
-    const undoTextEl = document.getElementById('undoText');
-    const undoBtn    = document.getElementById('undoBtn');
-
-    // 復元できる番号（サーバー側に1件だけ保持）。複数端末でも同じ表示になる
-    db.ref('lineClearBackup/number').on('value', snap => {
-      const n = snap.val();
-      undoRowEl.hidden = !n;
-      if (n) undoTextEl.textContent = `直前に消した ${n}番 を戻せます`;
-    });
 
     undoBtn.addEventListener('click', async () => {
       undoBtn.disabled = true;
@@ -599,6 +605,7 @@
         } else {
           showToast('戻せる登録はありません');
         }
+        pollStatus();
       } catch (e) {
         showToast('元に戻せませんでした。通信環境を確認してください');
       } finally {

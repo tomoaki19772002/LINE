@@ -3,6 +3,26 @@ const { getDb } = require('./_firebase');
 // 受付スタッフ用：LINE登録の強制クリア（患者さんにはLINEを一切送らない）と、直前1回分の復元。
 // 復元用の控えは lineClearBackup に1件だけ保持し、新しくクリアするたびに上書きする。
 module.exports = async (req, res) => {
+  // 画面に出す状況（LINE登録中の番号と、戻せる番号）。データベースは外部から直接読めないため、ここから返す。
+  // 返すのは番号だけ（LINEの利用者IDなどは返さない）
+  if (req.method === 'GET') {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const db = getDb();
+      const [regSnap, backupSnap] = await Promise.all([
+        db.ref('lineRegistrations').once('value'),
+        db.ref('lineClearBackup/number').once('value')
+      ]);
+      const numbers = Object.keys(regSnap.val() || {}).map(Number).filter(Number.isInteger).sort((a, b) => a - b);
+      const backup = backupSnap.val();
+      res.status(200).json({ numbers, backup: Number.isInteger(backup) ? backup : null });
+    } catch (e) {
+      console.error('line-clear status error:', e.message);
+      res.status(500).json({ error: 'server error' });
+    }
+    return;
+  }
+
   if (req.method !== 'POST') {
     res.status(405).end();
     return;
