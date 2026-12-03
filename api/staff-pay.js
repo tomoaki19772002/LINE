@@ -345,6 +345,9 @@ module.exports = async (req, res) => {
       record.verifiedAt = Date.now();
       delete record.rejection;
       await saveRecordById(ref, record);
+      // 診察券と本人を確かめたので、診療明細書も、同じ人の分を確認済みにする（2回押さなくてよいように）
+      const ownerId = typeof record.cardsPath === 'string' ? record.cardsPath.split('/')[1] : '';
+      if (/^[0-9a-f]{64}$/.test(ownerId)) await setVerifiedOwner(cardNumber, ownerId);
       res.status(200).json({ ok: true });
       return;
     }
