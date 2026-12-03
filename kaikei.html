@@ -983,7 +983,7 @@
       else if (st === 'single') add('warnt', '請求金額：1か所しか読めませんでした。見本の画像を見て、確かめてください');
       else add('warnt', '請求金額が読めません。請求する場合は、入力してください');
       if (!r.fileOk) add('ng', 'ファイルが3MBを超えているため、アップロードできません');
-      if (r.check && r.check.existing && r.check.existing.some(e => e.kind === r.kind)) {
+      if (!r.uploaded && r.check && r.check.existing && r.check.existing.some(e => e.kind === r.kind)) {
         add('warnt', '同じ日の同じ種類の明細書が、すでにあります。アップロードすると、差し替えます');
       }
       if (r.uploaded) add('good', 'アップロード済み');
