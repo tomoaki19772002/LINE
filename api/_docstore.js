@@ -22,6 +22,11 @@ async function getVerifiedOwner(cardNumber) {
   return raw ? decrypt(raw).ownerId : null;
 }
 
+// 受付での確認を取り消す（患者さんは、明細書を見られなくなる）
+async function clearVerifiedOwner(cardNumber) {
+  await getDb().ref(`verifiedCards/${numberKey(cardNumber)}`).remove();
+}
+
 async function setVerifiedOwner(cardNumber, ownerId) {
   await getDb().ref(`verifiedCards/${numberKey(cardNumber)}`).set(encrypt({ ownerId, at: Date.now() }));
 }
@@ -96,7 +101,7 @@ async function resolveViewToken(token) {
 }
 
 module.exports = {
-  MAX_PDF_BYTES, KINDS, numberKey, getVerifiedOwner, setVerifiedOwner,
+  MAX_PDF_BYTES, KINDS, numberKey, getVerifiedOwner, setVerifiedOwner, clearVerifiedOwner,
   saveStatement, listStatements, deleteStatement, readStatementPdf,
   issueViewToken, resolveViewToken
 };

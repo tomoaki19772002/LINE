@@ -237,7 +237,7 @@
         <h2>確認済みの一覧</h2>
         <button class="btn ghost small" id="refreshVerifiedBtn">更新</button>
       </div>
-      <p class="hint">受付で「確認済みにする」を押した診察券の一覧です。カード決済と診療明細書は、別々に確認します。確認した日が新しい順に並びます。</p>
+      <p class="hint">受付で「確認済みにする」を押した診察券の一覧です。カード決済と診療明細書は、別々に確認します。確認した日が新しい順に並びます。間違えて確認済みにしたときは、「取り消す」を押してください。</p>
       <div class="row">
         <input type="text" id="verifiedFilter" placeholder="診察券番号・お名前で絞り込み" autocomplete="off" style="max-width:320px;font-size:1rem">
         <span class="hint" id="verifiedCount"></span>
@@ -521,19 +521,53 @@
       });
       table.appendChild(head);
       const fmt = at => at ? new Date(at).toLocaleDateString('ja-JP') : '';
+      const cancelBtn = (it, kind) => {
+        const b = document.createElement('button');
+        b.className = 'btn ghost small';
+        b.style.cssText = 'margin-left:8px;padding:2px 10px;font-size:0.75rem';
+        b.textContent = '取り消す';
+        b.addEventListener('click', async () => {
+          const what = kind === 'card' ? 'カード決済' : '診療明細書';
+          const after = kind === 'card'
+            ? '請求ができなくなり、「確認待ちのカード登録」に戻ります。'
+            : '患者さんは、診療明細書を見られなくなります。';
+          if (!confirm('診察券 ' + it.cardNumber + '（' + it.name + ' 様）の「' + what + '」の確認を取り消します。\n' + after +
+            '\n（登録されたカード・診察券は、そのまま残ります。もう一度、確認済みにすることもできます）\nよろしいですか？')) return;
+          b.disabled = true;
+          try {
+            await api(kind === 'card'
+              ? { action: 'unverify-card', ref: it.pay.ref }
+              : { action: 'unverify-doc', cardNumber: it.cardNumber, ownerId: it.ownerId });
+            loadVerified();
+            if (kind === 'card') loadPending();
+          } catch (err) {
+            b.disabled = false;
+            if (err.status === 401) { tryLogin(); return; }
+            alert('取り消せませんでした。画面を更新して、もう一度、確認してください');
+          }
+        });
+        return b;
+      };
       list.forEach(it => {
         const tr = document.createElement('tr');
-        const cells = [
-          it.cardNumber,
-          (it.name || '') + ' 様',
-          (it.birth || '').replace(/-/g, '/'),
-          it.pay ? '✓ ' + (it.pay.brand || '').toUpperCase() + ' •••• ' + it.pay.last4 + '（' + fmt(it.pay.at) + '）' : '—',
-          it.doc ? '✓（' + fmt(it.doc.at) + '）' : '—'
-        ];
-        cells.forEach((t, i) => {
+        [it.cardNumber, (it.name || '') + ' 様', (it.birth || '').replace(/-/g, '/')].forEach(t => {
           const td = document.createElement('td');
           td.textContent = t;
-          td.style.cssText = 'padding:6px 8px;border-bottom:1px solid #eceff1;vertical-align:top' + (i >= 3 && t !== '—' ? ';color:#06a648;font-weight:bold' : '');
+          td.style.cssText = 'padding:6px 8px;border-bottom:1px solid #eceff1;vertical-align:top';
+          tr.appendChild(td);
+        });
+        [['card', it.pay, it.pay ? '✓ ' + (it.pay.brand || '').toUpperCase() + ' •••• ' + it.pay.last4 + '（' + fmt(it.pay.at) + '）' : ''],
+         ['doc', it.doc, it.doc ? '✓（' + fmt(it.doc.at) + '）' : '']].forEach(([kind, v, text]) => {
+          const td = document.createElement('td');
+          td.style.cssText = 'padding:6px 8px;border-bottom:1px solid #eceff1;vertical-align:top';
+          if (v) {
+            const span = document.createElement('span');
+            span.textContent = text;
+            span.style.cssText = 'color:#06a648;font-weight:bold';
+            td.append(span, cancelBtn(it, kind));
+          } else {
+            td.textContent = '—';
+          }
           tr.appendChild(td);
         });
         table.appendChild(tr);

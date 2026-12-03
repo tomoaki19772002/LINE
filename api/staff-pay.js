@@ -5,7 +5,7 @@ const { encrypt, decrypt, normalizeCardNumber } = require('./_cardstore');
 const { loadAllRecords, loadRecordById, saveRecordById, loadCardsOf, cardsSignature, isRejected } = require('./_paystore');
 const { upsertPayment, listPayments } = require('./_payments');
 const {
-  MAX_PDF_BYTES, KINDS, numberKey, getVerifiedOwner, setVerifiedOwner, saveStatement, listStatements, deleteStatement
+  MAX_PDF_BYTES, KINDS, numberKey, getVerifiedOwner, setVerifiedOwner, saveStatement, listStatements, deleteStatement, clearVerifiedOwner
 } = require('./_docstore');
 
 // 受付スタッフ用：カードの本人確認、診察券番号での請求、請求履歴。
@@ -103,19 +103,19 @@ async function listVerified() {
   const rowOf = (ownerId, number, card) => {
     const key = ownerId + '|' + number;
     if (!rows.has(key)) {
-      rows.set(key, { cardNumber: number, name: card.name, birth: card.birth, pay: null, doc: null });
+      rows.set(key, { cardNumber: number, name: card.name, birth: card.birth, ownerId, pay: null, doc: null });
     }
     return rows.get(key);
   };
 
   // カード決済：受付で確認済みにしたカード
-  for (const { record } of allRecords) {
+  for (const { id, record } of allRecords) {
     const n = normalizeCardNumber(record.verifiedCardNumber);
     if (!n || !record.paymentMethodId || typeof record.cardsPath !== 'string') continue;
     const ownerId = record.cardsPath.split('/')[1];
     const card = (cardsByOwner.get(ownerId) || []).find(c => sameNumber(c.cardNumber, n));
     if (!card) continue;
-    rowOf(ownerId, n, card).pay = { brand: record.brand, last4: record.last4, at: record.verifiedAt || 0 };
+    rowOf(ownerId, n, card).pay = { ref: id, brand: record.brand, last4: record.last4, at: record.verifiedAt || 0 };
   }
 
   // 診療明細書：受付で確認済みにした診察券
@@ -250,6 +250,41 @@ module.exports = async (req, res) => {
     // 確認済みの一覧
     if (body.action === 'verified-list') {
       res.status(200).json({ items: await listVerified() });
+      return;
+    }
+
+    // 確認の取り消し（間違えて確認済みにしたとき）：カードも診察券も、そのまま残り、確認待ちに戻る
+    if (body.action === 'unverify-card') {
+      const ref = String(body.ref || '');
+      if (!/^[0-9a-f]{64}$/.test(ref)) {
+        res.status(400).json({ error: 'invalid input' });
+        return;
+      }
+      const record = await loadRecordById(ref);
+      if (!record || !record.verifiedCardNumber) {
+        res.status(404).json({ error: 'not found' });
+        return;
+      }
+      delete record.verifiedCardNumber;
+      delete record.verifiedAt;
+      await saveRecordById(ref, record);
+      res.status(200).json({ ok: true });
+      return;
+    }
+
+    if (body.action === 'unverify-doc') {
+      const cardNumber = parseCardNumber(body.cardNumber);
+      const ownerId = String(body.ownerId || '');
+      if (!cardNumber || !/^[0-9a-f]{64}$/.test(ownerId)) {
+        res.status(400).json({ error: 'invalid input' });
+        return;
+      }
+      if ((await getVerifiedOwner(cardNumber)) !== ownerId) {
+        res.status(409).json({ error: 'not verified' });
+        return;
+      }
+      await clearVerifiedOwner(cardNumber);
+      res.status(200).json({ ok: true });
       return;
     }
 
