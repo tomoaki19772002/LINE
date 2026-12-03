@@ -5,7 +5,7 @@ const { encrypt, decrypt, normalizeCardNumber } = require('./_cardstore');
 const { loadAllRecords, loadRecordById, saveRecordById, loadCardsOf, cardsSignature, isRejected } = require('./_paystore');
 const { upsertPayment, listPayments } = require('./_payments');
 const {
-  MAX_PDF_BYTES, KINDS, getVerifiedOwner, setVerifiedOwner, saveStatement, listStatements, deleteStatement
+  MAX_PDF_BYTES, KINDS, numberKey, getVerifiedOwner, setVerifiedOwner, saveStatement, listStatements, deleteStatement
 } = require('./_docstore');
 
 // 受付スタッフ用：カードの本人確認、診察券番号での請求、請求履歴。
@@ -83,6 +83,58 @@ async function docOverview(cardNumber) {
     owners: owners.map(o => Object.assign({}, o, { verified: o.ownerId === verifiedOwnerId })),
     statements
   };
+}
+
+// 確認済みの一覧：カード決済の確認済み・診療明細書の確認済みを、診察券ごとにまとめる
+async function listVerified() {
+  const [cardsSnap, docSnap, allRecords] = await Promise.all([
+    getDb().ref('patientCards').once('value'),
+    getDb().ref('verifiedCards').once('value'),
+    loadAllRecords()
+  ]);
+
+  // 診察券の持ち主ごとの診察券
+  const cardsByOwner = new Map();
+  for (const [ownerId, raw] of Object.entries(cardsSnap.val() || {})) {
+    try { cardsByOwner.set(ownerId, decrypt(raw)); } catch (e) { /* 読めない記録は飛ばす */ }
+  }
+
+  const rows = new Map();
+  const rowOf = (ownerId, number, card) => {
+    const key = ownerId + '|' + number;
+    if (!rows.has(key)) {
+      rows.set(key, { cardNumber: number, name: card.name, birth: card.birth, pay: null, doc: null });
+    }
+    return rows.get(key);
+  };
+
+  // カード決済：受付で確認済みにしたカード
+  for (const { record } of allRecords) {
+    const n = normalizeCardNumber(record.verifiedCardNumber);
+    if (!n || !record.paymentMethodId || typeof record.cardsPath !== 'string') continue;
+    const ownerId = record.cardsPath.split('/')[1];
+    const card = (cardsByOwner.get(ownerId) || []).find(c => sameNumber(c.cardNumber, n));
+    if (!card) continue;
+    rowOf(ownerId, n, card).pay = { brand: record.brand, last4: record.last4, at: record.verifiedAt || 0 };
+  }
+
+  // 診療明細書：受付で確認済みにした診察券
+  const docMap = new Map();
+  for (const [nKey, raw] of Object.entries(docSnap.val() || {})) {
+    try { docMap.set(nKey, decrypt(raw)); } catch (e) { /* 読めない記録は飛ばす */ }
+  }
+  for (const [ownerId, cards] of cardsByOwner) {
+    for (const card of cards) {
+      const n = normalizeCardNumber(card.cardNumber);
+      if (!n) continue;
+      const v = docMap.get(numberKey(n));
+      if (v && v.ownerId === ownerId) rowOf(ownerId, n, card).doc = { at: v.at || 0 };
+    }
+  }
+
+  const items = Array.from(rows.values());
+  items.sort((a, b) => Math.max((b.pay && b.pay.at) || 0, (b.doc && b.doc.at) || 0) - Math.max((a.pay && a.pay.at) || 0, (a.doc && a.doc.at) || 0));
+  return items;
 }
 
 // PDFまとめ読み取り用：診察券番号ごとに「LINEに登録している人」「確認済みか」「請求できるか」「同じ日の明細書」をまとめて調べる
@@ -192,6 +244,12 @@ module.exports = async (req, res) => {
       items.sort((a, b) => b.registeredAt - a.registeredAt);
       rejected.sort((a, b) => b.rejectedAt - a.rejectedAt);
       res.status(200).json({ items, rejected });
+      return;
+    }
+
+    // 確認済みの一覧
+    if (body.action === 'verified-list') {
+      res.status(200).json({ items: await listVerified() });
       return;
     }
 

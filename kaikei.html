@@ -231,6 +231,20 @@
       </div>
     </div>
 
+    <!-- 確認済みの一覧 -->
+    <div class="panel wide">
+      <div class="row" style="justify-content:space-between">
+        <h2>確認済みの一覧</h2>
+        <button class="btn ghost small" id="refreshVerifiedBtn">更新</button>
+      </div>
+      <p class="hint">受付で「確認済みにする」を押した診察券の一覧です。カード決済と診療明細書は、別々に確認します。確認した日が新しい順に並びます。</p>
+      <div class="row">
+        <input type="text" id="verifiedFilter" placeholder="診察券番号・お名前で絞り込み" autocomplete="off" style="max-width:320px;font-size:1rem">
+        <span class="hint" id="verifiedCount"></span>
+      </div>
+      <div id="verifiedList"><span class="empty">読み込み中...</span></div>
+    </div>
+
     <!-- 履歴 -->
     <div class="panel">
       <div class="row" style="justify-content:space-between">
@@ -277,6 +291,7 @@
         el('mainArea').style.display = 'contents';
         loadPending();
         loadLog();
+        loadVerified();
         return true;
       } catch (err) {
         pin = '';
@@ -440,6 +455,7 @@
               try {
                 await api({ action: 'verify', ref: item.ref, cardNumber: c.cardNumber });
                 loadPending();
+                loadVerified();
               } catch (err) {
                 btn.disabled = false;
                 alert('確認済みにできませんでした');
@@ -480,6 +496,61 @@
       });
     }
     el('refreshPendingBtn').addEventListener('click', loadPending);
+
+    // ── 確認済みの一覧 ──
+    let verifiedItems = [];
+    function renderVerified() {
+      const box = el('verifiedList');
+      const q = el('verifiedFilter').value.trim().replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).replace(/\s+/g, '');
+      const qNum = q.replace(/^0+(?=\d)/, '');
+      const list = verifiedItems.filter(it => !q || it.cardNumber.includes(qNum) || (it.name || '').replace(/\s+/g, '').includes(q));
+      el('verifiedCount').textContent = verifiedItems.length ? list.length + ' 件（全 ' + verifiedItems.length + ' 件）' : '';
+      box.innerHTML = '';
+      if (list.length === 0) {
+        box.innerHTML = '<span class="empty">' + (verifiedItems.length ? '該当する方はいません' : 'まだ、確認済みの方はいません') + '</span>';
+        return;
+      }
+      const table = document.createElement('table');
+      table.style.cssText = 'width:100%;border-collapse:collapse;font-size:0.9rem';
+      const head = document.createElement('tr');
+      ['診察券番号', 'お名前', '生年月日', 'カード決済', '診療明細書'].forEach(t => {
+        const th = document.createElement('th');
+        th.textContent = t;
+        th.style.cssText = 'text-align:left;padding:6px 8px;background:#e3f2fd;border-bottom:1.5px solid #90caf9;white-space:nowrap';
+        head.appendChild(th);
+      });
+      table.appendChild(head);
+      const fmt = at => at ? new Date(at).toLocaleDateString('ja-JP') : '';
+      list.forEach(it => {
+        const tr = document.createElement('tr');
+        const cells = [
+          it.cardNumber,
+          (it.name || '') + ' 様',
+          (it.birth || '').replace(/-/g, '/'),
+          it.pay ? '✓ ' + (it.pay.brand || '').toUpperCase() + ' •••• ' + it.pay.last4 + '（' + fmt(it.pay.at) + '）' : '—',
+          it.doc ? '✓（' + fmt(it.doc.at) + '）' : '—'
+        ];
+        cells.forEach((t, i) => {
+          const td = document.createElement('td');
+          td.textContent = t;
+          td.style.cssText = 'padding:6px 8px;border-bottom:1px solid #eceff1;vertical-align:top' + (i >= 3 && t !== '—' ? ';color:#06a648;font-weight:bold' : '');
+          tr.appendChild(td);
+        });
+        table.appendChild(tr);
+      });
+      box.appendChild(table);
+    }
+    async function loadVerified() {
+      try {
+        verifiedItems = (await api({ action: 'verified-list' })).items;
+        renderVerified();
+      } catch (err) {
+        if (err.status === 401) { tryLogin(); return; }
+        el('verifiedList').innerHTML = '<span class="empty">読み込めませんでした</span>';
+      }
+    }
+    el('refreshVerifiedBtn').addEventListener('click', loadVerified);
+    el('verifiedFilter').addEventListener('input', renderVerified);
 
     // ── 履歴 ──
     async function loadLog() {
@@ -556,6 +627,7 @@
             btn.disabled = true;
             try {
               renderDoc(await api({ action: 'doc-verify', cardNumber: docCardNumber, ownerId: o.ownerId }));
+              loadVerified();
             } catch (err) {
               btn.disabled = false;
               alert('確認済みにできませんでした');
