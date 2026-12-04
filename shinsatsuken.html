@@ -92,6 +92,12 @@
     .pay-saved small { display: block; font-weight: normal; font-size: 0.75rem; color: #90a4ae; }
     .pay-consent { display: flex; gap: 8px; align-items: flex-start; font-size: 0.85rem; line-height: 1.6; color: #455a64; }
     .pay-consent input { margin-top: 4px; flex-shrink: 0; width: 18px; height: 18px; }
+    .after-pay { margin-top: 16px; border: 3px solid #06c755; border-radius: 16px; background: #f1fbf5; padding: 0 16px 12px; text-align: center; }
+    .after-pay-title { display: inline-block; background: #06c755; color: #fff; font-weight: bold; font-size: 1rem; letter-spacing: 0.08em; padding: 5px 18px; border-radius: 0 0 12px 12px; margin-bottom: 10px; }
+    .after-pay-main { font-size: 0.95rem; line-height: 1.8; color: #263238; text-align: left; margin: 0 0 8px; }
+    .after-pay-main b { color: #05803a; }
+    .after-pay-sub { font-size: 0.85rem; line-height: 1.6; color: #546e7a; text-align: left; margin: 0; }
+    .after-pay-arrow { color: #06c755; font-size: 1.3rem; line-height: 1; margin-top: 6px; }
     .pay-assure { background: #e8f5e9; border-radius: 12px; padding: 12px 14px; font-size: 0.82rem; line-height: 1.7; color: #37474f; display: flex; flex-direction: column; gap: 8px; }
     .doc-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; border-bottom: 1px solid #eceff1; font-size: 0.95rem; }
     .doc-note { font-size: 0.85rem; color: #607d8b; line-height: 1.7; }
@@ -125,32 +131,18 @@
         </div>
       </div>
 
-      <!-- 診療明細書（URLに ?pay=1 または ?doc=1 が付いているときだけ表示） -->
-      <div class="form" id="docBox" style="margin-top:16px" hidden>
-        <h2>診療明細書</h2>
-        <div id="docList"></div>
-        <p class="privacy">
-          受付で診察券の確認が済んだ診察券だけ、明細書を表示できます。PDFは、ボタンを押してから5分間だけ開けるURLで表示します。
+      <!-- 「LINEで後会計」の案内（お支払い用カードの欄と同じタイミングで表示） -->
+      <div class="after-pay" id="payNotice" hidden>
+        <div class="after-pay-title">LINEで後会計</div>
+        <p class="after-pay-main">
+          診察後、受付せずに帰宅できるサービス<b>「LINEで後会計」</b>を希望される方は、<b>この下にクレジットカードの登録が必要</b>になります。
         </p>
+        <p class="after-pay-sub">ご不明点があれば受付にお申し出ください。</p>
+        <div class="after-pay-arrow" aria-hidden="true">▼</div>
       </div>
 
-      <!-- お支払い履歴（URLに ?pay=1 または ?doc=1 が付いているときだけ表示） -->
-      <div class="form" id="historyBox" style="margin-top:16px" hidden>
-        <h2>お支払い履歴（カード）</h2>
-        <div id="historyList"></div>
-        <p class="privacy">
-          LINEに登録したカードでお支払いいただいた記録です。診療明細書の代わりにはなりません。診療明細書は当院からの送信後、このページ内で見ることができます。
-        </p>
-      </div>
-
-      <div class="actions" style="margin-top:16px">
-        <button class="btn ghost" id="addBtn">診察券を追加</button>
-        <button class="btn danger" id="deleteBtn">この診察券を削除</button>
-      </div>
-    </div>
-
-    <!-- お支払い用カード（URLに ?pay=1 が付いているときだけ表示） -->
-    <section class="form" id="payBox" hidden>
+      <!-- お支払い用カード（URLに ?pay=1 が付いているときだけ表示） -->
+    <section class="form" id="payBox" style="margin-top:12px" hidden>
       <h2>お支払い用カード</h2>
       <div class="pay-assure">
         <p>当院のオンライン決済には、世界中の大手企業（Amazon、Googleなど）や医療機関でも採用されているグローバル決済システム「Stripe（ストライプ）」を使用しています。</p>
@@ -179,6 +171,30 @@
         診療費は、会計のたびに登録カードへ請求されます。
       </p>
     </section>
+
+      <!-- 診療明細書（URLに ?pay=1 または ?doc=1 が付いているときだけ表示） -->
+      <div class="form" id="docBox" style="margin-top:16px" hidden>
+        <h2>診療明細書</h2>
+        <div id="docList"></div>
+        <p class="privacy">
+          受付で診察券の確認が済んだ診察券だけ、明細書を表示できます。PDFは、ボタンを押してから5分間だけ開けるURLで表示します。
+        </p>
+      </div>
+
+      <!-- お支払い履歴（URLに ?pay=1 または ?doc=1 が付いているときだけ表示） -->
+      <div class="form" id="historyBox" style="margin-top:16px" hidden>
+        <h2>お支払い履歴（カード）</h2>
+        <div id="historyList"></div>
+        <p class="privacy">
+          LINEに登録したカードでお支払いいただいた記録です。診療明細書の代わりにはなりません。診療明細書は当院からの送信後、このページ内で見ることができます。
+        </p>
+      </div>
+
+      <div class="actions" style="margin-top:16px">
+        <button class="btn ghost" id="addBtn">診察券を追加</button>
+        <button class="btn danger" id="deleteBtn">この診察券を削除</button>
+      </div>
+    </div>
 
     <!-- 登録フォーム -->
     <form class="form" id="form" hidden novalidate>
@@ -576,6 +592,7 @@
       stripe = Stripe(info.publishableKey);
       renderPaySaved(info.card);
       el('payBox').hidden = false;
+      el('payNotice').hidden = false;
 
       el('payAddBtn').addEventListener('click', openPayForm);
       el('payCancelBtn').addEventListener('click', closePayForm);
